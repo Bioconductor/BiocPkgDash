@@ -12,11 +12,17 @@ aboutPanel <- function() {
     else
         "version not available"
     pkgVer <- as.character(utils::packageVersion(.PACKAGE_NAME))
+    pkgDate <- suppressWarnings(utils::packageDate(.PACKAGE_NAME))
+    pkgDate <-
+        if (is.na(pkgDate))
+            "date not available"
+    else
+        as.character(pkgDate)
     HTML(paste0(
         h4(.PACKAGE_NAME),
         p("Package version: ", strong(pkgVer)),
         p("Bioconductor version: ", strong(bioc_version)),
-        p("Last updated: ", strong("2023-12-07")),
+        p("Last updated: ", strong(pkgDate)),
         span("Source: ", a(
             paste0("https://github.com/Bioconductor/", .PACKAGE_NAME),
             href=paste0(
