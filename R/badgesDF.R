@@ -19,39 +19,76 @@ filterMaintained <- function(
         "BugReports"
     )
 ) {
-    if (length(cols)) data <- data[, cols]
+    ## the registry leaves out some VIEWS fields, e.g. NeedsCompilation and
+    ## dependencyCount
+    if (length(cols)) data <- data[, intersect(cols, names(data))]
     if (!nrow(data))
         stop("No packages found")
-    data[["dependencyCount"]] <- as.integer(data[["dependencyCount"]])
+    if ("dependencyCount" %in% names(data))
+        data[["dependencyCount"]] <- as.integer(data[["dependencyCount"]])
     data
+}
+
+## package types as used in BBS URLs ("bioc", "data-experiment", ...), named by
+## package; NA for registry data, whose URLs do not use them
+.badge_pkgTypes <- function(data) {
+    if (.is_registry(data))
+        return(
+            structure(rep(NA_character_, nrow(data)), names = data[["Package"]])
+        )
+    .get_pkgTypes_from_URL(data[["Package"]], attr(data, "version"))
+}
+
+## badge image and link templates for the release and devel builds: the BBS
+## shields and checkResults pages, or the r-universe check badges and
+## package pages
+.badge_templates <- function(data) {
+    versions <- c("release", "devel")
+    if (.is_registry(data)) {
+        universes <- c("bioc-release", "bioc")
+        templates <- c(
+            vapply(
+                universes,
+                function(u) gsub("{{universe}}", u, .RUNIVERSE_BADGE_URL,
+                    fixed = TRUE),
+                character(1L)
+            ),
+            vapply(
+                universes,
+                function(u) gsub("{{universe}}", u, .RUNIVERSE_URL,
+                    fixed = TRUE),
+                character(1L)
+            )
+        )
+    } else {
+        templates <- c(
+            paste0(.SHIELDS_URL, versions, "/{{pkgType}}/{{package}}.svg"),
+            paste0(
+                .CHECK_RESULTS_URL,
+                versions,
+                "/{{pkgType}}-LATEST/{{package}}"
+            )
+        )
+    }
+    names(templates) <- c("rshield", "dshield", "rresult", "dresult")
+    templates
 }
 
 badgesDF <- function(data) {
     if (missing(data))
         stop("'data' argument is required")
-    version <- attr(data, "version")
-    pkgTypes <- .get_pkgTypes_from_URL(data[["Package"]], version)
-    versions <- c("release", "devel")
+    pkgTypes <- .badge_pkgTypes(data)
     codecov <- .get_codecov_from_BugReports(
         data[["BugReports"]], data[["Package"]]
     )
-
-    templates <- c(
-        paste0(.SHIELDS_URL, versions, "/{{pkgType}}/{{package}}.svg"),
-        paste0(
-            .CHECK_RESULTS_URL,
-            versions,
-            "/{{pkgType}}-LATEST/{{package}}"
-        )
-    )
-    names(templates) <- c("rshield", "dshield", "rresult", "dresult")
+    names(codecov) <- data[["Package"]]
 
     ## adjust for missing package types
     data <- data[match(names(pkgTypes), data[["Package"]]), ]
     urldf <- .build_urls_temp(
         packages = data[["Package"]],
         pkgType = pkgTypes,
-        templates = templates
+        templates = .badge_templates(data)
     )
     rellink <- .build_html_link(
         urldf,
@@ -70,7 +107,7 @@ badgesDF <- function(data) {
         Package = data[["Package"]],
         `Bioc-release` = rellink,
         `Bioc-devel` = devlink,
-        Codecov = codecov,
+        Codecov = unname(codecov[data[["Package"]]]),
         row.names = NULL,
         check.names = FALSE
     )
@@ -102,20 +139,11 @@ badgesDF <- function(data) {
 }
 
 renderHTMLfrag <- function(file, data = NULL) {
-    version <- BiocManager:::.version_bioc(type = "devel")
-    pkgType <- .get_pkgTypes_from_URL(data[["Package"]], version)
-
-    versions <- c("release", "devel")
+    pkgType <- .badge_pkgTypes(data)
     templates <- c(
-        paste0("https://bioconductor.org/packages/{{package}}"),
-        paste0(.SHIELDS_URL, versions, "/{{pkgType}}/{{package}}.svg"),
-        paste0(
-            .CHECK_RESULTS_URL,
-            versions,
-            "/{{pkgType}}-LATEST/{{package}}"
-        )
+        pkgurl = "https://bioconductor.org/packages/{{package}}",
+        .badge_templates(data)
     )
-    names(templates) <- c("pkgurl", "rshield", "dshield", "rresult", "dresult")
     ## adjust for missing package types
     data <- data[match(names(pkgType), data[["Package"]]), ]
     urldf <- .build_urls_temp(

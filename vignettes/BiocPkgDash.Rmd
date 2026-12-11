@@ -69,6 +69,38 @@ may look like the following (path varies by operating system):
 
 Create the cache directory by entering `yes` and pressing `Enter`.
 
+## Data source
+
+By default, the dashboard reads the Bioconductor Build System (BBS), as
+described above. It can instead read the Bioconductor registry of the new
+Bioconductor infrastructure (experimental) through the BiocRegistry package,
+which must be installed first:
+
+```{r registry,eval=FALSE}
+BiocManager::install("LiNk-NY/BiocRegistry")
+BiocPkgDash(backend = "registry")
+## or, for every session
+options(BiocPkgDash.backend = "registry")
+```
+
+The data source can also be changed in the dashboard's sidebar. With the
+registry:
+
+* package metadata and reverse dependencies come from the registry's package
+  index;
+* build results are the r-universe checks of each build configuration, e.g.
+  `linux-release-x86_64`, shown in place of the BBS builders. They are mapped
+  to BBS stages (`source` to "Build Source", `bioc-checks` to "BiocCheck",
+  `wasm-*` to "Build Binary" and the platform builds to "Check Source") and
+  statuses (`NOTE` counts as `OK`);
+* the Status table adds the registry's propagation decision for each package,
+  `Propagates`, and the gate rules that blocked it, `Blocked`;
+* badges and links go to r-universe's check badges, package pages and build
+  jobs.
+
+Download statistics come from `r BiocStyle::Biocpkg("BiocPkgTools")` with
+either source.
+
 # Dashboard display
 
 ```{r display,eval=FALSE}

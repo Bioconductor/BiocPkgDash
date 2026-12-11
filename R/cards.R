@@ -24,14 +24,13 @@ cardsServer <- function(id, data) {
             })
 
             output$dep_count <- renderText({
+                version <- attr(data(), "version")
+                backend <- .data_backend(data())
                 total_deps <- vapply(
                     data()[["Package"]],
                     function(pkg) {
-                        deps <- BiocPkgTools::pkgBiocDeps(
-                            pkg,
-                            which = "all"
-                        )
-                        length(unlist(deps))
+                        deps <- .bioc_deps(pkg, version, backend)
+                        length(deps)
                     },
                     numeric(1L)
                 )

@@ -47,18 +47,32 @@
         as.character()
 }
 
-.build_html_status <- function() {
-    builder_url <- paste0(
-        "https://bioconductor.org/checkResults/",
-        "{{version}}/{{pkgType}}-LATEST/{{Package}}/",
-        "{{Hostname}}-{{Stage}}.html"
+.STATUS_ICONS <- c(
+    ERROR = "x-circle",
+    WARNINGS = "exclamation-circle",
+    TIMEOUT = "clock",
+    OK = "check2-circle",
+    skipped = "dash-circle",
+    "NA" = "question-circle"
+)
+
+## a status cell: the status with its icon, linked to the result's page when
+## there is one
+.html_status <- function(status, url) {
+    icon <- .STATUS_ICONS[status]
+    icon[is.na(icon)] <- .STATUS_ICONS[["NA"]]
+    svgIcon <- vapply(
+        icon, function(x) as.character(bsicons::bs_icon(x)), character(1L)
     )
-    paste0(
-        '<a href=',
-        dQuote(builder_url, q = FALSE),
-        ' target="_blank">',
-        '<span class="icon-status-{{Status}}">{{{svgIcon}}} {{Status}}</span>',
-        '</a>'
+    span <- paste0(
+        '<span class="icon-status-', status, '">', svgIcon, ' ', status,
+        '</span>'
+    )
+    ifelse(
+        is.na(url),
+        span,
+        paste0('<a href=', dQuote(url, q = FALSE), ' target="_blank">', span,
+            '</a>')
     )
 }
 
@@ -68,30 +82,41 @@
 #'  given Bioconductor version and email combination. It is mainly used for the
 #'  Bioconductor Package Dashboard.
 #'
-#' @details Note that binary build stages for the Linux builders are marked as
-#'   `skipped` in the table. This is because the binaries are built on GitHub
-#'   Actions and their result are not included in the Bioconductor Build System
-#'   (BBS) database. Provide the `data` argument to avoid recomputing the
-#'   list of maintained packages for a given email and Bioconductor version.
-#'   Annotation packages are not included in the table because they are not
-#'   built regularly by the BBS.
+#' @details Provide the `data` argument to avoid recomputing the list of
+#'   maintained packages for a given email and Bioconductor version. The build
+#'   results come from the source of `data` (see [BiocPkgDash()]):
 #'
-#' @param data `tibble()` / `data.frame()` A table of maintained packages.
-#'   This is used internally to avoid repeated calls to the
-#'   [BiocPkgTools::biocMaintained()] function.
+#'   * Bioconductor Build System (BBS): one row per package and builder
+#'     (`Hostname`). Binary build stages for the Linux builders are marked as
+#'     `skipped` in the table. This is because the binaries are built on
+#'     GitHub Actions and their result are not included in the BBS database.
+#'     Annotation packages are not included in the table because they are not
+#'     built regularly by the BBS.
+#'   * Bioconductor registry (experimental): one row per package and
+#'     r-universe build configuration (`Hostname`), with the configuration's
+#'     result in the column of the stage it maps to (see [pkgStatusPlot()]).
+#'     The columns `Propagates` and `Blocked` give the registry's propagation
+#'     decision for the package and the gate rules that failed, if any.
+#'
+#' @inheritParams pkgStatusPlot
 #'
 #' @param status `character()` The status of the builders to include in the
 #'   table. These values are obtained from the `result` column in
 #'   [BiocPkgTools::biocBuildReport()]. The default is all:
-#'   `c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")`.
+#'   `c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")`. The registry
+#'   reports only `"OK"`, `"WARNINGS"` and `"ERROR"`.
 #'
 #' @param stage `character()` A vector of the Bioconductor Build System (BBS)
-#'   stages to include in the plot. These values are obtained from the `stage`
+#'   stages to include in the table. These values are obtained from the `stage`
 #'   [BiocPkgTools::biocBuildReport()]. The default is all stages:
-#'   `c("install", "buildsrc", "checksrc", "buildbin")`.
+#'   `c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")`. The
+#'   `"bioccheck"` stage is reported by the registry only.
 #'
 #' @returns A `tibble()` / `data.frame()` with the package build statuses for
-#'   the given `data` input.
+#'   the given `data` input: columns `Package`, `Hostname` and one column per
+#'   stage with results (`Install`, `Build Source`, `Check Source`,
+#'   `Build Binary`, `BiocCheck`), each cell an HTML status linked to its
+#'   result; for the registry, also `Propagates` and `Blocked`.
 #'
 #' @examplesIf interactive()
 #' data <- BiocPkgTools::biocMaintained("maintainer@bioconductor.org")
@@ -100,7 +125,7 @@
 pkgStatusTable <- function(
     data = NULL,
     status = c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped"),
-    stage = c("install", "buildsrc", "checksrc", "buildbin")
+    stage = c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")
 ) {
     if (missing(data))
         stop("Argument 'data' from 'biocMaintained()' is required.")
@@ -108,96 +133,21 @@ pkgStatusTable <- function(
     status <- match.arg(status, several.ok = TRUE)
     stage <- match.arg(stage, several.ok = TRUE)
 
-    pkgType <- attr(data, "pkgType")
-    version <- attr(data, "version")
-
-    biocTypes <- .get_pkgTypes_from_URL(data[["Package"]], version)
-    ## adjust for missing package types
-    data <- data[match(names(biocTypes), data[["Package"]]), ]
-    data <- dplyr::bind_cols(data, pkgType = biocTypes)
-    sdat <-
-        BiocPkgTools::biocBuildStatusDB(
-            version = version,
-            pkgType = pkgType
-        )
-    names(sdat) <- c("Package", "Hostname", "Stage", "Status")
-
-    lmain <- sdat[["Package"]] %in% data[["Package"]]
-    lstage <- sdat[["Stage"]] %in% stage
-    lstatus <- sdat[["Status"]] %in% status
-    statusPkgs <- sdat[lmain & lstage & lstatus, ]
-    if (!length(statusPkgs))
-        stop("No packages found with specified maintainer.")
-
-    statusPkgs[["Stage"]] <- factor(
-        statusPkgs[["Stage"]],
-        levels = c("install", "buildsrc", "checksrc", "buildbin"),
-        ordered = TRUE
-    )
-    statusPkgs[["Status"]] <- factor(
-        statusPkgs[["Status"]],
-        levels = .BIOC_PKG_STATUSES,
-        ordered = TRUE
-    )
-    statusPkgs <- tidyr::complete(
-        statusPkgs,
-        .data[["Package"]],
-        .data[["Hostname"]],
-        .data[["Stage"]]
-    )
-
-    statusPkgs <- dplyr::left_join(
-        statusPkgs,
-        data[, c("Package", "pkgType")],
-        by = c("Package" = "Package")
-    )
+    statusPkgs <- .status_data(data, status, stage)
     statusPkgs[["StageLabel"]] <- factor(
         statusPkgs[["Stage"]],
-        levels = c("install", "buildsrc", "checksrc", "buildbin"),
-        labels = c(
-            "Install",
-            "Build Source",
-            "Check Source",
-            "Build Binary"
-        ),
+        levels = .BIOC_STAGES,
+        labels = .BIOC_STAGE_LABELS,
         ordered = TRUE
     )
-    glyphSuffix <- factor(
-        statusPkgs[["Status"]],
-        levels = c("ERROR", "WARNINGS", "TIMEOUT", "OK", "skipped", "NA"),
-        labels = c(
-            "x-circle",
-            "exclamation-circle",
-            "clock",
-            "check2-circle",
-            "dash-circle",
-            "question-circle"
-        ),
-        ordered = FALSE
-    )
-    glyphSuffix[is.na(glyphSuffix)] <- "question-circle"
-    statusPkgs <- dplyr::bind_cols(statusPkgs, glyphSuffix = glyphSuffix)
+    statusPkgs[["StageLabel"]] <- droplevels(statusPkgs[["StageLabel"]])
+    statusPkgs[["Status"]] <- as.character(statusPkgs[["Status"]])
     statusPkgs[["Status"]][is.na(statusPkgs[["Status"]])] <- "NA"
-    statusPkgs[["svgIcon"]] <- vapply(
-        statusPkgs[["glyphSuffix"]],
-        function(x) as.character(bsicons::bs_icon(x)),
-        character(1L)
+    statusPkgs[["build_url"]] <- .html_status(
+        statusPkgs[["Status"]], statusPkgs[["url"]]
     )
 
-    build_urls <- apply(
-        statusPkgs,
-        1L,
-        function(x, ver) {
-            whisker::whisker.render(
-                template = .build_html_status(),
-                data = c(as.list(x), version = ver)
-            )
-        },
-        ver = as.character(version)
-    )
-    statusPkgs[["build_url"]] <- build_urls
-
-    dplyr::select(
+    res <- dplyr::select(
         statusPkgs,
         "Package",
         "Hostname",
@@ -207,6 +157,10 @@ pkgStatusTable <- function(
         tidyr::pivot_wider(
             names_from = "StageLabel",
             values_from = "build_url",
-            values_fn = unique
+            values_fn = unique,
+            names_sort = TRUE
         )
+    if (.is_registry(data))
+        res <- dplyr::left_join(res, .gate_summary(data), by = "Package")
+    res
 }

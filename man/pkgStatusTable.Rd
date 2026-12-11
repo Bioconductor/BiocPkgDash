@@ -7,27 +7,33 @@
 pkgStatusTable(
   data = NULL,
   status = c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped"),
-  stage = c("install", "buildsrc", "checksrc", "buildbin")
+  stage = c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")
 )
 }
 \arguments{
-\item{data}{\code{tibble()} / \code{data.frame()} A table of maintained packages.
-This is used internally to avoid repeated calls to the
-\code{\link[BiocPkgTools:biocMaintained]{BiocPkgTools::biocMaintained()}} function.}
+\item{data}{\code{tibble()} / \code{data.frame()} A data frame of maintained packages,
+as from \code{\link[BiocPkgTools:biocMaintained]{BiocPkgTools::biocMaintained()}} or, for the registry, the
+dashboard's data. Its \code{"backend"} attribute, \code{"bbs"} when absent, says
+where the build results are read.}
 
 \item{status}{\code{character()} The status of the builders to include in the
 table. These values are obtained from the \code{result} column in
 \code{\link[BiocPkgTools:biocBuildReport]{BiocPkgTools::biocBuildReport()}}. The default is all:
-\code{c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")}.}
+\code{c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")}. The registry
+reports only \code{"OK"}, \code{"WARNINGS"} and \code{"ERROR"}.}
 
 \item{stage}{\code{character()} A vector of the Bioconductor Build System (BBS)
-stages to include in the plot. These values are obtained from the \code{stage}
+stages to include in the table. These values are obtained from the \code{stage}
 \code{\link[BiocPkgTools:biocBuildReport]{BiocPkgTools::biocBuildReport()}}. The default is all stages:
-\code{c("install", "buildsrc", "checksrc", "buildbin")}.}
+\code{c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")}. The
+\code{"bioccheck"} stage is reported by the registry only.}
 }
 \value{
 A \code{tibble()} / \code{data.frame()} with the package build statuses for
-the given \code{data} input.
+the given \code{data} input: columns \code{Package}, \code{Hostname} and one column per
+stage with results (\code{Install}, \verb{Build Source}, \verb{Check Source},
+\verb{Build Binary}, \code{BiocCheck}), each cell an HTML status linked to its
+result; for the registry, also \code{Propagates} and \code{Blocked}.
 }
 \description{
 This function builds a table of package build statuses for a
@@ -35,13 +41,22 @@ given Bioconductor version and email combination. It is mainly used for the
 Bioconductor Package Dashboard.
 }
 \details{
-Note that binary build stages for the Linux builders are marked as
-\code{skipped} in the table. This is because the binaries are built on GitHub
-Actions and their result are not included in the Bioconductor Build System
-(BBS) database. Provide the \code{data} argument to avoid recomputing the
-list of maintained packages for a given email and Bioconductor version.
+Provide the \code{data} argument to avoid recomputing the list of
+maintained packages for a given email and Bioconductor version. The build
+results come from the source of \code{data} (see \code{\link[=BiocPkgDash]{BiocPkgDash()}}):
+\itemize{
+\item Bioconductor Build System (BBS): one row per package and builder
+(\code{Hostname}). Binary build stages for the Linux builders are marked as
+\code{skipped} in the table. This is because the binaries are built on
+GitHub Actions and their result are not included in the BBS database.
 Annotation packages are not included in the table because they are not
 built regularly by the BBS.
+\item Bioconductor registry (experimental): one row per package and
+r-universe build configuration (\code{Hostname}), with the configuration's
+result in the column of the stage it maps to (see \code{\link[=pkgStatusPlot]{pkgStatusPlot()}}).
+The columns \code{Propagates} and \code{Blocked} give the registry's propagation
+decision for the package and the gate rules that failed, if any.
+}
 }
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}

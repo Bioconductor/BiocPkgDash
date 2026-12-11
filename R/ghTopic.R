@@ -1,4 +1,4 @@
-ghTopicServer <- function(id, biocver) {
+ghTopicServer <- function(id, biocver, backend) {
     moduleServer(
         id,
         function(input, output, session) {
@@ -13,7 +13,8 @@ ghTopicServer <- function(id, biocver) {
                     )
                     packages <- .getBiocPackages(
                         topic = query[["topic"]],
-                        version = biocver()
+                        version = biocver(),
+                        backend = backend()
                     )
                     found_packages(packages)
                     pkgsval <- paste(packages, collapse = ", ")
@@ -48,7 +49,8 @@ ghTopicServer <- function(id, biocver) {
                 packages <- .getBiocPackages(
                     topic = input$topic,
                     version = biocver(),
-                    token = input$token_input
+                    token = input$token_input,
+                    backend = backend()
                 )
                 found_packages(packages)
             })
@@ -58,7 +60,9 @@ ghTopicServer <- function(id, biocver) {
 }
 
 #' @importFrom BiocBaseUtils checkInstalled
-.getBiocPackages <- function(topic, version, token = NULL) {
+.getBiocPackages <- function(
+    topic, version, token = NULL, backend = .dash_backend()
+) {
     tryCatch(
         checkInstalled("gh"),
         error = function(e) {
@@ -84,11 +88,8 @@ ghTopicServer <- function(id, biocver) {
         per_page = 100,
         token = token
     )
-    repos <- vapply(results$items, `[[`, character(1L), "name")
-    pkgsdb <- utils::available.packages(
-        repos = BiocManager:::.repositories_bioc(version = version)
-    )
-    repos[repos %in% rownames(pkgsdb)]
+    repos <- vapply(results[["items"]], `[[`, character(1L), "name")
+    repos[repos %in% .bioc_package_names(version, backend)]
 }
 
 ghTopicUI <- function(id, label = "topic") {

@@ -1,29 +1,95 @@
 .BIOC_PKG_STATUSES <- c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped", "NA")
 
+.BIOC_STAGES <- c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")
+
+.BIOC_STAGE_LABELS <- c(
+    "Install", "Build Source", "Check Source", "Build Binary", "BiocCheck"
+)
+
+## Build statuses of the packages in `data`, filtered by `status` and
+## `stage`, with every package listed for every builder (BBS) or
+## configuration (registry). Missing results have an NA Status and url.
+.status_data <- function(data, status, stage) {
+    sdat <- .build_status(data)
+    keep <- sdat[["Stage"]] %in% stage & sdat[["Status"]] %in% status
+    statusPkgs <- tibble::as_tibble(sdat[keep, ])
+    if (!nrow(statusPkgs))
+        stop("No build results found for the selected packages.")
+
+    statusPkgs[["Stage"]] <- factor(
+        statusPkgs[["Stage"]],
+        levels = intersect(.BIOC_STAGES, statusPkgs[["Stage"]]),
+        ordered = TRUE
+    )
+    statusPkgs[["Status"]] <- factor(
+        statusPkgs[["Status"]],
+        levels = .BIOC_PKG_STATUSES,
+        ordered = TRUE
+    )
+    if (.is_registry(data)) {
+        ## an r-universe configuration belongs to a single stage, so cross
+        ## packages with the observed configuration and stage pairs only
+        grid <- merge(
+            data.frame(Package = unique(statusPkgs[["Package"]])),
+            unique(statusPkgs[, c("Hostname", "Stage")]),
+            by = NULL
+        )
+        res <- dplyr::left_join(
+            tibble::as_tibble(grid),
+            statusPkgs,
+            by = c("Package", "Hostname", "Stage")
+        )
+        dplyr::arrange(
+            res, .data[["Package"]], .data[["Stage"]], .data[["Hostname"]]
+        )
+    } else
+        complete(
+            statusPkgs,
+            .data[["Package"]],
+            .data[["Hostname"]],
+            .data[["Stage"]]
+        )
+}
+
 #' A Summary Plot for Package Statuses
 #'
 #' This function generates a stacked bar plot of package statuses for
 #' a given Bioconductor version and email combination. It is mainly used
 #' for the Bioconductor Package Dashboard.
 #'
-#' @details Note that binary build stages for the Linux builders are not
-#'   included in the plot. This is because the binaries are built on GitHub
-#'   Actions and their result are not included in the Bioconductor Build System
-#'   (BBS) database.
+#' @details The build results come from the source of `data` (see
+#'   [BiocPkgDash()]):
 #'
-#' @param data `tibble()` / `data.frame()` A data frame of maintained packages.
-#'   This is used internally to avoid repeated calls to the
-#'   [BiocPkgTools::biocMaintained()] function.
+#'   * Bioconductor Build System (BBS): one bar per builder, faceted by BBS
+#'     stage. Binary build stages for the Linux builders are not included in
+#'     the plot. This is because the binaries are built on GitHub Actions and
+#'     their result are not included in the BBS database.
+#'   * Bioconductor registry (experimental): one bar per r-universe build
+#'     configuration, grouped by the stage it maps to: `source` is
+#'     `buildsrc`, `bioc-checks` is `bioccheck`, `wasm-*` is `buildbin` and
+#'     the platform configurations are `checksrc`. r-universe verdicts map to
+#'     BBS statuses: `OK` and `NOTE` are `OK`, `WARNING` is `WARNINGS`, and
+#'     `ERROR`, `FAIL` and `FAILURE` are `ERROR`.
+#'
+#'   Clicking a bar opens the result: the BBS build report or the r-universe
+#'   job.
+#'
+#' @param data `tibble()` / `data.frame()` A data frame of maintained packages,
+#'   as from [BiocPkgTools::biocMaintained()] or, for the registry, the
+#'   dashboard's data. Its `"backend"` attribute, `"bbs"` when absent, says
+#'   where the build results are read.
 #'
 #' @param status `character()` A vector of `INSTALL`, `build` and `check`
 #'   statuses to include in the plot. These values are obtained from the
 #'   `result` column in [BiocPkgTools::biocBuildReport()]. The default is all:
-#'   `c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")`.
+#'   `c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")`. The registry
+#'   reports only `"OK"`, `"WARNINGS"` and `"ERROR"`.
 #'
 #' @param stage `character()` A vector of the Bioconductor Build System (BBS)
 #'   stages to include in the plot. These values are obtained from the `stage`
 #'   [BiocPkgTools::biocBuildReport()]. The default is all stages:
-#'   `c("install", "buildsrc", "checksrc", "buildbin")`.
+#'   `c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")`. The
+#'   `"bioccheck"` stage is reported by the registry only.
 #'
 #' @importFrom BiocPkgTools biocMaintained
 #' @importFrom ggplot2 ggplot aes geom_col facet_grid coord_flip
@@ -43,56 +109,16 @@
 pkgStatusPlot <- function(
     data = NULL,
     status = c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped"),
-    stage = c("install", "buildsrc", "checksrc", "buildbin")
+    stage = c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")
 ) {
     if (missing(data))
         stop("Argument 'data' from 'biocMaintained()' is required.")
     status <- match.arg(status, several.ok = TRUE)
     stage <- match.arg(stage, several.ok = TRUE)
 
-    pkgType <- attr(data, "pkgType")
     version <- attr(data, "version")
 
-    pkg_type_map <- tibble::tibble(
-        Package = data[["Package"]],
-        PkgType = .get_pkgTypes_from_URL(data[["Package"]], version)
-    )
-
-    sdat <-
-        BiocPkgTools::biocBuildStatusDB(
-            version = version,
-            pkgType = pkgType
-        )
-    names(sdat) <- c("Package", "Hostname", "Stage", "Status")
-
-    lmain <- sdat[["Package"]] %in% data[["Package"]]
-    lstage <- sdat[["Stage"]] %in% stage
-    lstatus <- sdat[["Status"]] %in% status
-    statusPkgs <- sdat[lmain & lstage & lstatus, ]
-    if (!nrow(statusPkgs))
-        stop("No packages found with specified maintainer.")
-
-    statusPkgs <- dplyr::left_join(
-        statusPkgs,
-        pkg_type_map,
-        by = "Package"
-    )
-    statusPkgs[["Stage"]] <- factor(
-        statusPkgs[["Stage"]],
-        levels = c("install", "buildsrc", "checksrc", "buildbin"),
-        ordered = TRUE
-    )
-    statusPkgs[["Status"]] <- factor(
-        statusPkgs[["Status"]],
-        levels = .BIOC_PKG_STATUSES,
-        ordered = TRUE
-    )
-    statusPkgs <- complete(
-        statusPkgs,
-        .data[["Package"]],
-        .data[["Hostname"]],
-        .data[["Stage"]]
-    )
+    statusPkgs <- .status_data(data, status, stage)
     statusPkgs <- full_join(
         statusPkgs,
         count(
@@ -105,22 +131,17 @@ pkgStatusPlot <- function(
     )
     statusPkgs <- mutate(statusPkgs, Packages = 1)
 
-    statusPkgs <- mutate(
-        statusPkgs,
-        url = ifelse(
-            !is.na(.data[["Status"]]),
-            paste0(
-                "https://bioconductor.org/checkResults/", version, "/",
-                .data[["PkgType"]], "-LATEST/", .data[["Package"]], "/",
-                .data[["Hostname"]], "-", .data[["Stage"]], ".html"
-            ),
-            NA_character_
-        )
-    )
-
     cat_colors <-
         c('darkgreen', 'darkorange', 'darkred', 'purple', 'black', 'grey')
     names(cat_colors) <- .BIOC_PKG_STATUSES
+
+    facets <-
+        if (.is_registry(data))
+            facet_grid(
+                .data[["Stage"]] ~ ., scales = "free", space = "free"
+            )
+        else
+            facet_grid(. ~ .data[["Stage"]])
 
     p <- ggplot(
         statusPkgs,
@@ -133,7 +154,7 @@ pkgStatusPlot <- function(
         )
     ) +
         geom_col(aes(fill = .data[["Status"]])) +
-        facet_grid(. ~ .data[["Stage"]]) +
+        facets +
         coord_flip() +
         scale_fill_manual(values = cat_colors) +
         ggtitle(paste0("Bioconductor version ", as.character(version))) +

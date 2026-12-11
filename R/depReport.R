@@ -1,8 +1,8 @@
-.html_report_link <- function(pkg, ver, type) {
+.html_report_link <- function(pkg, ver, backend = .dash_backend()) {
     paste0(
         paste0(
             "<a href='",
-            .build_report_link(pkg, ver, type),
+            .result_url(pkg, ver, backend),
             "' target='_blank'>",
             pkg,
             "</a>"
@@ -11,19 +11,7 @@
     )
 }
 
-.build_report_link <- function(pkg, ver, type) {
-    paste0(
-        "https://bioconductor.org/checkResults/",
-        ver,
-        "/",
-        type,
-        "-LATEST/",
-        pkg,
-        "/"
-    )
-}
-
-depReportServer <- function(id, package_name, biocver, bioctype) {
+depReportServer <- function(id, package_name, biocver, bioctype, backend) {
     moduleServer(
         id,
         function(input, output, session) {
@@ -40,7 +28,6 @@ depReportServer <- function(id, package_name, biocver, bioctype) {
                         )
                     )
                 } else {
-                    type <- .get_pkgTypes_from_URL(package_name(), biocver())
                     div(
                         style = "padding: 20px;",
                         h4(
@@ -50,7 +37,7 @@ depReportServer <- function(id, package_name, biocver, bioctype) {
                                     .html_report_link(
                                         package_name(),
                                         biocver(),
-                                        type
+                                        backend()
                                     )
                                 )
                             )
@@ -69,12 +56,11 @@ depReportServer <- function(id, package_name, biocver, bioctype) {
                 )
                 deps <- tryCatch(
                     {
-                        BiocPkgTools::pkgBiocRevDeps(
+                        .bioc_rev_deps(
                             pkg = package_name(),
                             version = biocver(),
                             pkgType = bioctype(),
-                            which = "most",
-                            only.bioc = TRUE
+                            backend = backend()
                         )
                     },
                     error = function(e) {
@@ -101,8 +87,7 @@ depReportServer <- function(id, package_name, biocver, bioctype) {
                     function(p) {
                         if (!length(p))
                             return("")
-                        type <- .get_pkgTypes_from_URL(p, biocver())
-                        .html_report_link(p, biocver(), type)
+                        .html_report_link(p, biocver(), backend())
                     },
                     character(1L)
                 )

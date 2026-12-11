@@ -4,11 +4,34 @@
 \alias{BiocPkgDash}
 \title{The Bioconductor Package Dashboard}
 \usage{
-BiocPkgDash(email = NULL, ...)
+BiocPkgDash(
+  email = NULL,
+  backend = getOption("BiocPkgDash.backend", "bbs"),
+  ...
+)
 }
 \arguments{
 \item{email}{\code{character(1)} vector providing the email of the maintainer. By
 default, the package will look for the email in the URL query.}
+
+\item{backend}{\code{character(1)} The source of package data, \code{"bbs"} or
+\code{"registry"}; the default is the \code{BiocPkgDash.backend} option, or \code{"bbs"}
+when it is not set. It can be changed in the dashboard's sidebar.
+\itemize{
+\item \code{"bbs"}: the Bioconductor Build System (BBS), read with
+\pkg{BiocPkgTools}. Badges and links go to bioconductor.org's build
+shields and \code{checkResults} pages.
+\item \code{"registry"} (experimental): the Bioconductor registry of the new
+Bioconductor infrastructure, read with the \pkg{BiocRegistry} package,
+which must be installed (\code{BiocManager::install("LiNk-NY/BiocRegistry")}).
+Package metadata and reverse dependencies come from the registry's
+package index, build results from r-universe's checks, and the
+propagation decisions from the registry's gate. Badges and links go to
+r-universe. The registry is a shadow deployment: set its URL with the
+\code{BiocRegistry.url} option.
+}
+
+Download statistics come from \pkg{BiocPkgTools} with either source.}
 
 \item{...}{Additional parameters to pass to the \code{\link[shiny:shinyApp]{shiny::shinyApp()}} function.}
 }
@@ -28,5 +51,8 @@ branches of Bioconductor.
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
 BiocPkgDash()
+
+## data from the Bioconductor registry
+BiocPkgDash(backend = "registry")
 \dontshow{\}) # examplesIf}
 }

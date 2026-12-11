@@ -1,10 +1,10 @@
-BiocPkgList <- function(packages, version = BiocManager::version()) {
+BiocPkgList <- function(
+    packages, version = BiocManager::version(), backend = .dash_backend()
+) {
     if (missing(packages))
         stop("Argument 'packages' is required.")
 
-    pkgs <- BiocPkgTools::biocPkgList(
-        version = version, addBiocViewParents = FALSE
-    )
+    pkgs <- .pkg_list(version = version, backend = backend)
 
     inPkgs <- packages %in% pkgs[["Package"]]
     if (!all(inPkgs)) {
@@ -19,7 +19,8 @@ BiocPkgList <- function(packages, version = BiocManager::version()) {
         )
     }
 
-    filtered <- subset(pkgs, pkgs[["Package"]] %in% packages)
-    attr(filtered, "version") <- version
-    filtered
+    filtered <- pkgs[pkgs[["Package"]] %in% packages, ]
+    pkgType <-
+        if ("pkgType" %in% names(filtered)) unique(filtered[["pkgType"]])
+    .as_dash_data(filtered, attr(pkgs, "version"), pkgType, backend)
 }

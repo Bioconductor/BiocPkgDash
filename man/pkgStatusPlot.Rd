@@ -7,23 +7,26 @@
 pkgStatusPlot(
   data = NULL,
   status = c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped"),
-  stage = c("install", "buildsrc", "checksrc", "buildbin")
+  stage = c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")
 )
 }
 \arguments{
-\item{data}{\code{tibble()} / \code{data.frame()} A data frame of maintained packages.
-This is used internally to avoid repeated calls to the
-\code{\link[BiocPkgTools:biocMaintained]{BiocPkgTools::biocMaintained()}} function.}
+\item{data}{\code{tibble()} / \code{data.frame()} A data frame of maintained packages,
+as from \code{\link[BiocPkgTools:biocMaintained]{BiocPkgTools::biocMaintained()}} or, for the registry, the
+dashboard's data. Its \code{"backend"} attribute, \code{"bbs"} when absent, says
+where the build results are read.}
 
 \item{status}{\code{character()} A vector of \code{INSTALL}, \code{build} and \code{check}
 statuses to include in the plot. These values are obtained from the
 \code{result} column in \code{\link[BiocPkgTools:biocBuildReport]{BiocPkgTools::biocBuildReport()}}. The default is all:
-\code{c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")}.}
+\code{c("OK", "WARNINGS", "ERROR", "TIMEOUT", "skipped")}. The registry
+reports only \code{"OK"}, \code{"WARNINGS"} and \code{"ERROR"}.}
 
 \item{stage}{\code{character()} A vector of the Bioconductor Build System (BBS)
 stages to include in the plot. These values are obtained from the \code{stage}
 \code{\link[BiocPkgTools:biocBuildReport]{BiocPkgTools::biocBuildReport()}}. The default is all stages:
-\code{c("install", "buildsrc", "checksrc", "buildbin")}.}
+\code{c("install", "buildsrc", "checksrc", "buildbin", "bioccheck")}. The
+\code{"bioccheck"} stage is reported by the registry only.}
 }
 \value{
 An interactive \code{ggplotly} object.
@@ -34,10 +37,23 @@ a given Bioconductor version and email combination. It is mainly used
 for the Bioconductor Package Dashboard.
 }
 \details{
-Note that binary build stages for the Linux builders are not
-included in the plot. This is because the binaries are built on GitHub
-Actions and their result are not included in the Bioconductor Build System
-(BBS) database.
+The build results come from the source of \code{data} (see
+\code{\link[=BiocPkgDash]{BiocPkgDash()}}):
+\itemize{
+\item Bioconductor Build System (BBS): one bar per builder, faceted by BBS
+stage. Binary build stages for the Linux builders are not included in
+the plot. This is because the binaries are built on GitHub Actions and
+their result are not included in the BBS database.
+\item Bioconductor registry (experimental): one bar per r-universe build
+configuration, grouped by the stage it maps to: \code{source} is
+\code{buildsrc}, \code{bioc-checks} is \code{bioccheck}, \verb{wasm-*} is \code{buildbin} and
+the platform configurations are \code{checksrc}. r-universe verdicts map to
+BBS statuses: \code{OK} and \code{NOTE} are \code{OK}, \code{WARNING} is \code{WARNINGS}, and
+\code{ERROR}, \code{FAIL} and \code{FAILURE} are \code{ERROR}.
+}
+
+Clicking a bar opens the result: the BBS build report or the r-universe
+job.
 }
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}

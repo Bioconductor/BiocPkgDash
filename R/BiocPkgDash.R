@@ -12,6 +12,24 @@
 #' @param email `character(1)` vector providing the email of the maintainer. By
 #'   default, the package will look for the email in the URL query.
 #'
+#' @param backend `character(1)` The source of package data, `"bbs"` or
+#'   `"registry"`; the default is the `BiocPkgDash.backend` option, or `"bbs"`
+#'   when it is not set. It can be changed in the dashboard's sidebar.
+#'
+#'   * `"bbs"`: the Bioconductor Build System (BBS), read with
+#'     \pkg{BiocPkgTools}. Badges and links go to bioconductor.org's build
+#'     shields and `checkResults` pages.
+#'   * `"registry"` (experimental): the Bioconductor registry of the new
+#'     Bioconductor infrastructure, read with the \pkg{BiocRegistry} package,
+#'     which must be installed (`BiocManager::install("LiNk-NY/BiocRegistry")`).
+#'     Package metadata and reverse dependencies come from the registry's
+#'     package index, build results from r-universe's checks, and the
+#'     propagation decisions from the registry's gate. Badges and links go to
+#'     r-universe. The registry is a shadow deployment: set its URL with the
+#'     `BiocRegistry.url` option.
+#'
+#'   Download statistics come from \pkg{BiocPkgTools} with either source.
+#'
 #' @param ... Additional parameters to pass to the [shiny::shinyApp()] function.
 #'
 #' @importFrom BiocPkgTools biocMaintained
@@ -21,8 +39,14 @@
 #'
 #' @examplesIf interactive()
 #' BiocPkgDash()
+#'
+#' ## data from the Bioconductor registry
+#' BiocPkgDash(backend = "registry")
 #' @export
-BiocPkgDash <- function(email = NULL, ...) {
+BiocPkgDash <- function(
+    email = NULL, backend = getOption("BiocPkgDash.backend", "bbs"), ...
+) {
+    backend <- .dash_backend(backend)
     ui <- fluidPage(
         shinyjs::useShinyjs(),
         theme = bslib::bs_theme(bootswatch = "minty"),
@@ -56,6 +80,7 @@ BiocPkgDash <- function(email = NULL, ...) {
         ),
         sidebarLayout(
             sidebarPanel(
+                backendUI("backend1", selected = backend),
                 biocverUI("biocver1"),
                 bioctypeUI("bioctype1"),
                 emailUI("email1"),
@@ -113,9 +138,12 @@ BiocPkgDash <- function(email = NULL, ...) {
             }
         })
         email_data <- emailServer("email1", email = email)
+        backend <- backendServer("backend1")
         biocver <- biocverServer("biocver1")
         codecov <- codecovServer("codecov1")
-        topic_packages <- ghTopicServer("topic1", biocver = biocver)
+        topic_packages <- ghTopicServer(
+            "topic1", biocver = biocver, backend = backend
+        )
         bioctype <- bioctypeServer("bioctype1")
         pkgs <- pkgsServer(
             "pkgs1",
@@ -155,7 +183,7 @@ BiocPkgDash <- function(email = NULL, ...) {
             ## waiting for email input
             req(is_email_provided())
             ## Ensure biocver and bioctype are available
-            req(biocver(), bioctype())
+            req(biocver(), bioctype(), backend())
 
             p <- shiny::Progress$new()
             p$set(
@@ -172,13 +200,15 @@ BiocPkgDash <- function(email = NULL, ...) {
                         packages <- c(pkgs(), topic_packages())
                         BiocPkgList(
                             packages = packages,
-                            version = biocver()
+                            version = biocver(),
+                            backend = backend()
                         )
                     } else {
-                        BiocPkgTools::biocMaintained(
-                            main = email_data$email(),
+                        .maintained(
+                            email = email_data[["email"]](),
                             version = biocver(),
-                            pkgType = bioctype()
+                            pkgType = bioctype(),
+                            backend = backend()
                         )
                     }
                 },
@@ -187,7 +217,7 @@ BiocPkgDash <- function(email = NULL, ...) {
                         paste(
                             "An error occurred while fetching ",
                             "package data:",
-                            e$message
+                            conditionMessage(e)
                         ),
                         type = "error",
                         duration = 15
@@ -230,7 +260,8 @@ BiocPkgDash <- function(email = NULL, ...) {
             "report1",
             package_name = clicked_package$selected_package,
             biocver = biocver,
-            bioctype = bioctype
+            bioctype = bioctype,
+            backend = backend
         )
         statusServer(
             "status1",

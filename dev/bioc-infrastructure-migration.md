@@ -10,6 +10,31 @@ Drafted 2026-12-04 from the bioc-infrastructure README and docs site:
 Re-check those sources before starting: several pieces were in shadow or pilot
 when this was written.
 
+## Progress (2026-12-11, version 1.3.2)
+
+Phases 1-3 are done, through the BiocRegistry package (registry-next) instead
+of reading the registry directly; see `R/datasource.R`. The backend is chosen
+with `BiocPkgDash(backend =)`, the `BiocPkgDash.backend` option or the sidebar,
+and BBS stays the default. BiocRegistry is in Suggests because it is not on
+Bioconductor yet. With the registry:
+
+- Metadata, maintainer filtering, dependencies and reverse dependencies come
+  from `biocPkgIndex()`.
+- Build status comes from `biocCheckResults()`, mapped as below.
+- `pkgStatusTable()` adds `Propagates` and `Blocked` from
+  `biocGateDecisions()`. The gate logic moved there from BiocPropagate.
+- Badges use r-universe's `/{pkg}/badges/checks`. Links go to
+  `https://{universe}.r-universe.dev/{pkg}` and job links to
+  `https://github.com/r-universe/{universe}/runs/{job}`, with `bioc` for devel
+  and `bioc-release` for release. This is in place of a bioc-checks URL, which
+  does not exist yet.
+
+Still open:
+
+- Download stats (Phase 4) still go through BiocPkgTools.
+- Phase 5, switching the default.
+- Submitting BiocRegistry to Bioconductor.
+
 ## Status of the new stack (as of 2026-12-04)
 
 - **Current registry** (`bioc-registry`): serving. Base URL
