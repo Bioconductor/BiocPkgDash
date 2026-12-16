@@ -41,7 +41,8 @@ filterMaintained <- function(
 
 ## badge image and link templates for the release and devel builds: the BBS
 ## shields and checkResults pages, or the r-universe check badges and
-## package pages
+## package pages (badgesDF() and renderHTMLfrag() replace the r-universe
+## badges with registry-based ones, see .with_registry_shields())
 .badge_templates <- function(data) {
     versions <- c("release", "devel")
     if (.is_registry(data)) {
@@ -74,6 +75,115 @@ filterMaintained <- function(
     templates
 }
 
+## registry badges ------------------------------------------------------------
+##
+## r-universe's own check badges summarize only the gating configurations, so
+## they can disagree with the status tab and say nothing about propagation.
+## Until the registry serves a badge, build one with shields.io from the same
+## checks.json the status tab reads: the label gives the gate's decision and
+## the message the worst check result among the gating configurations.
+
+.SHIELDS_IO_URL <- "https://img.shields.io/badge/"
+
+.CHECK_RANK <- c(
+    OK = 1L, NOTE = 2L, WARNING = 3L, ERROR = 4L, FAIL = 4L, FAILURE = 4L
+)
+
+.CHECK_COLORS <- c(
+    OK = "brightgreen", NOTE = "green", WARNING = "orange",
+    ERROR = "red", FAIL = "red", FAILURE = "red"
+)
+
+## worst check result of the gating jobs of each package; NA without any
+.worst_gating_check <- function(results, packages) {
+    keep <- results[["gating"]] %in% TRUE &
+        results[["check"]] %in% names(.CHECK_RANK)
+    gating <- results[keep, ]
+    vapply(
+        packages,
+        function(pkg) {
+            checks <- gating[["check"]][gating[["Package"]] == pkg]
+            if (!length(checks))
+                return(NA_character_)
+            checks[[which.max(.CHECK_RANK[checks])]]
+        },
+        character(1L),
+        USE.NAMES = FALSE
+    )
+}
+
+## label, message and colors of each package's badge, from the results of
+## BiocRegistry::biocCheckResults() and biocGateDecisions()
+.registry_badge_info <- function(results, gates, packages) {
+    check <- .worst_gating_check(results, packages)
+    propagate <- gates[["propagate"]][match(packages, gates[["Package"]])]
+    label <- ifelse(
+        is.na(propagate),
+        "no decision",
+        ifelse(propagate, "propagates", "blocked")
+    )
+    data.frame(
+        Package = packages,
+        label = label,
+        message = ifelse(is.na(check), "not built", check),
+        color = ifelse(is.na(check), "lightgrey", .CHECK_COLORS[check]),
+        labelColor = ifelse(propagate %in% FALSE, "critical", "555"),
+        row.names = NULL
+    )
+}
+
+## a static shields.io badge; '-' and '_' are escaped by doubling
+.shields_url <- function(label, message, color, labelColor) {
+    esc <- function(x) {
+        x <- gsub("-", "--", x, fixed = TRUE)
+        x <- gsub("_", "__", x, fixed = TRUE)
+        gsub(" ", "%20", x, fixed = TRUE)
+    }
+    paste0(
+        .SHIELDS_IO_URL, esc(label), "-", esc(message), "-", color,
+        "?labelColor=", labelColor
+    )
+}
+
+## the package types whose checks to fetch: those of 'data', or of its
+## packages when 'data' is a list of named packages
+.registry_badge_pkgTypes <- function(data) {
+    pkgType <- attr(data, "pkgType")
+    if (is.null(pkgType) && "pkgType" %in% names(data)) {
+        pkgType <- unique(data[["pkgType"]])
+        pkgType <- pkgType[!is.na(pkgType)]
+    }
+    if (!length(pkgType))
+        pkgType <- "software"
+    pkgType
+}
+
+## shields.io badge URLs of the packages in 'data' for a Bioconductor version
+.registry_shields <- function(data, version) {
+    packages <- data[["Package"]]
+    checks <- .registry_checks(version, .registry_badge_pkgTypes(data))
+    results <- BiocRegistry::biocCheckResults(
+        packages = packages, checks = checks
+    )
+    gates <- BiocRegistry::biocGateDecisions(
+        packages = packages, checks = checks
+    )
+    info <- .registry_badge_info(results, gates, packages)
+    .shields_url(
+        info[["label"]], info[["message"]], info[["color"]],
+        info[["labelColor"]]
+    )
+}
+
+## replace the r-universe badges in 'urldf' with registry-based ones
+.with_registry_shields <- function(urldf, data) {
+    if (!.is_registry(data))
+        return(urldf)
+    urldf[["rshield"]] <- .registry_shields(data, "release")
+    urldf[["dshield"]] <- .registry_shields(data, "devel")
+    urldf
+}
+
 badgesDF <- function(data) {
     if (missing(data))
         stop("'data' argument is required")
@@ -90,6 +200,7 @@ badgesDF <- function(data) {
         pkgType = pkgTypes,
         templates = .badge_templates(data)
     )
+    urldf <- .with_registry_shields(urldf, data)
     rellink <- .build_html_link(
         urldf,
         "rshield",
@@ -151,6 +262,7 @@ renderHTMLfrag <- function(file, data = NULL) {
         pkgType = pkgType,
         templates = templates
     )
+    urldf <- .with_registry_shields(urldf, data)
 
     datalist <- unname(split(urldf, urldf[["package"]]))
     tableTemplate <- c(

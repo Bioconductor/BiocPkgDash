@@ -41,6 +41,30 @@ html <- BiocPkgDash:::.html_status(
 expect_true(grepl("^<a href=\"https://example.org/job\"", html[[1L]]))
 expect_false(grepl("<a ", html[[2L]], fixed = TRUE))
 
+## offline: registry badges
+results <- data.frame(
+    Package = c("a", "a", "a", "b", "b", "c"),
+    gating = c(TRUE, TRUE, FALSE, TRUE, FALSE, NA),
+    check = c("NOTE", "OK", "ERROR", "WARNING", "OK", NA)
+)
+gates <- data.frame(
+    Package = c("a", "a", "b"),
+    propagate = c(TRUE, TRUE, FALSE)
+)
+info <- BiocPkgDash:::.registry_badge_info(results, gates, c("a", "b", "c"))
+## non-gating jobs are ignored
+expect_identical(info[["message"]], c("NOTE", "WARNING", "not built"))
+expect_identical(info[["label"]], c("propagates", "blocked", "no decision"))
+expect_identical(unname(info[["color"]]), c("green", "orange", "lightgrey"))
+expect_identical(info[["labelColor"]], c("555", "critical", "555"))
+expect_identical(
+    BiocPkgDash:::.shields_url("no decision", "not-built", "lightgrey", "555"),
+    paste0(
+        "https://img.shields.io/badge/no%20decision-not--built-lightgrey",
+        "?labelColor=555"
+    )
+)
+
 expect_identical(BiocPkgDash:::.data_backend(data.frame()), "bbs")
 expect_error(BiocPkgDash:::.dash_backend("other"))
 
@@ -69,7 +93,9 @@ if (at_home() && requireNamespace("BiocRegistry", quietly = TRUE)) {
 
     badges <- BiocPkgDash:::badgesDF(data)
     expect_identical(badges[["Package"]], data[["Package"]])
+    ## links go to r-universe, badges are built from the registry's checks
     expect_true(all(grepl("r-universe.dev", badges[["Bioc-release"]])))
+    expect_true(all(grepl("img.shields.io", badges[["Bioc-devel"]])))
 
     revdeps <- BiocPkgDash:::.bioc_rev_deps(
         "BiocBaseUtils", "release", "software", backend = "registry"
