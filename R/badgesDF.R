@@ -80,8 +80,11 @@ filterMaintained <- function(
 ## r-universe's own check badges summarize only the gating configurations, so
 ## they can disagree with the status tab and say nothing about propagation.
 ## Until the registry serves a badge, build one with shields.io from the same
-## checks.json the status tab reads: the label gives the gate's decision and
-## the message the worst check result among the gating configurations.
+## checks.json the status tab reads: the label gives the gate's decision and,
+## when it propagates, the platform families whose binaries propagated; the
+## message gives the worst check result among the gating configurations. The
+## gate needs only one family to pass, so a package can propagate with an
+## ERROR on another family, e.g. "propagates (win) | ERROR".
 
 .SHIELDS_IO_URL <- "https://img.shields.io/badge/"
 
@@ -113,14 +116,21 @@ filterMaintained <- function(
 }
 
 ## label, message and colors of each package's badge, from the results of
-## BiocRegistry::biocCheckResults() and biocGateDecisions()
-.registry_badge_info <- function(results, gates, packages) {
+## BiocRegistry::biocCheckResults() and biocGateDecisions() and the passing
+## families of each package ('archs', comma-separated, "" or NA for none)
+.registry_badge_info <- function(results, gates, packages, archs = NA) {
     check <- .worst_gating_check(results, packages)
     propagate <- gates[["propagate"]][match(packages, gates[["Package"]])]
+    archs <- rep_len(archs, length(packages))
+    propagates <- ifelse(
+        is.na(archs) | !nzchar(archs),
+        "propagates",
+        paste0("propagates (", archs, ")")
+    )
     label <- ifelse(
         is.na(propagate),
         "no decision",
-        ifelse(propagate, "propagates", "blocked")
+        ifelse(propagate, propagates, "blocked")
     )
     data.frame(
         Package = packages,
@@ -129,6 +139,23 @@ filterMaintained <- function(
         color = ifelse(is.na(check), "lightgrey", .CHECK_COLORS[check]),
         labelColor = ifelse(propagate %in% FALSE, "critical", "555"),
         row.names = NULL
+    )
+}
+
+## the platform families whose binaries propagated ('archs' of the gate
+## decision in checks.json), comma-separated; NA without a decision
+.registry_archs <- function(checks, packages) {
+    entries <- do.call(c, unname(unclass(checks)))
+    vapply(
+        packages,
+        function(pkg) {
+            gate <- entries[[pkg]][["gate"]]
+            if (is.null(gate))
+                return(NA_character_)
+            paste(unlist(gate[["archs"]]), collapse = ",")
+        },
+        character(1L),
+        USE.NAMES = FALSE
     )
 }
 
@@ -168,7 +195,9 @@ filterMaintained <- function(
     gates <- BiocRegistry::biocGateDecisions(
         packages = packages, checks = checks
     )
-    info <- .registry_badge_info(results, gates, packages)
+    info <- .registry_badge_info(
+        results, gates, packages, .registry_archs(checks, packages)
+    )
     .shields_url(
         info[["label"]], info[["message"]], info[["color"]],
         info[["labelColor"]]

@@ -55,6 +55,27 @@ info <- BiocPkgDash:::.registry_badge_info(results, gates, c("a", "b", "c"))
 ## non-gating jobs are ignored
 expect_identical(info[["message"]], c("NOTE", "WARNING", "not built"))
 expect_identical(info[["label"]], c("propagates", "blocked", "no decision"))
+## the passing families are shown only for packages that propagate
+info <- BiocPkgDash:::.registry_badge_info(
+    results, gates, c("a", "b", "c"), archs = c("win", "linux,win", NA)
+)
+expect_identical(
+    info[["label"]], c("propagates (win)", "blocked", "no decision")
+)
+checks <- structure(
+    list(
+        software = list(
+            a = list(gate = list(archs = list("linux", "win"))),
+            b = list(gate = list(archs = list())),
+            c = list(gate = NULL)
+        )
+    ),
+    class = "biocRegistryChecks"
+)
+expect_identical(
+    BiocPkgDash:::.registry_archs(checks, c("a", "b", "c", "d")),
+    c("linux,win", "", NA, NA)
+)
 expect_identical(unname(info[["color"]]), c("green", "orange", "lightgrey"))
 expect_identical(info[["labelColor"]], c("555", "critical", "555"))
 expect_identical(
