@@ -115,22 +115,117 @@ filterMaintained <- function(
     )
 }
 
-## label, message and colors of each package's badge, from the results of
-## BiocRegistry::biocCheckResults() and biocGateDecisions() and the passing
-## families of each package ('archs', comma-separated, "" or NA for none)
-.registry_badge_info <- function(results, gates, packages, archs = NA) {
+## platform families of the propagation gate, as in bioc-infrastructure's
+## registry-next/src/gate.ts: the source job and linux x86_64 -> linux,
+## windows x86_64 -> win, macos arm64 -> mac; other configs gate nothing
+.GATE_FAMILIES <- c(linux = "Linux", win = "Windows", mac = "macOS")
+
+.gate_family <- function(config) {
+    arm <- grepl("arm64", config, fixed = TRUE)
+    family <- rep(NA_character_, length(config))
+    family[config %in% "source" | (startsWith(config, "linux-") & !arm)] <-
+        "linux"
+    family[startsWith(config, "windows-") & !arm] <- "win"
+    family[startsWith(config, "macos-") & arm] <- "mac"
+    family
+}
+
+## the families the gate can judge for a version, i.e. those with gating jobs
+## (jobs on the gating R line), and that R line, e.g. "4.7"
+.registry_gated <- function(checks) {
+    jobs <- unlist(
+        lapply(unname(unclass(checks)), function(entries)
+            lapply(unname(entries), `[[`, "jobs")),
+        recursive = FALSE
+    )
+    jobs <- unlist(jobs, recursive = FALSE)
+    gating <- vapply(jobs, function(j) isTRUE(j[["gating"]]), logical(1L))
+    jobs <- jobs[gating]
+    config <- vapply(jobs, function(j) j[["config"]] %||% NA, character(1L))
+    r <- vapply(jobs, function(j) j[["r"]] %||% NA, character(1L))
+    families <- unique(.gate_family(config))
+    list(
+        families = intersect(names(.GATE_FAMILIES), families),
+        r = paste(
+            unique(sub("^(\\d+\\.\\d+).*", "\\1", r[!is.na(r)])),
+            collapse = ", "
+        )
+    )
+}
+
+.family_names <- function(families) {
+    paste(.GATE_FAMILIES[families], collapse = ", ")
+}
+
+## label, message, colors and tooltip of each package's badge, from the
+## results of BiocRegistry::biocCheckResults() and biocGateDecisions(), the
+## passing families of each package ('archs', comma-separated, "" or NA for
+## none) and the families the gate can judge ('gated', from
+## .registry_gated()). The label lists the passing families only when some
+## family the gate judged failed, e.g. "propagates (win only)".
+.registry_badge_info <- function(
+    results, gates, packages, archs = NA, gated = NULL
+) {
     check <- .worst_gating_check(results, packages)
     propagate <- gates[["propagate"]][match(packages, gates[["Package"]])]
-    archs <- rep_len(archs, length(packages))
-    propagates <- ifelse(
-        is.na(archs) | !nzchar(archs),
-        "propagates",
-        paste0("propagates (", archs, ")")
+    archs <- strsplit(rep_len(as.character(archs), length(packages)), ",")
+    archs <- lapply(archs, function(a) a[!is.na(a) & nzchar(a)])
+    judged <- gated[["families"]]
+    partial <- vapply(
+        archs,
+        function(a) length(a) && length(judged) && !all(judged %in% a),
+        logical(1L)
     )
     label <- ifelse(
         is.na(propagate),
         "no decision",
-        ifelse(propagate, propagates, "blocked")
+        ifelse(
+            propagate,
+            ifelse(
+                partial,
+                paste0(
+                    "propagates (",
+                    vapply(archs, paste, character(1L), collapse = ","),
+                    " only)"
+                ),
+                "propagates"
+            ),
+            "blocked"
+        )
+    )
+    failed <- gates[gates[["ok"]] %in% FALSE, ]
+    rline <- if (length(gated[["r"]]) && nzchar(gated[["r"]]))
+        paste0(" on R ", gated[["r"]]) else ""
+    unjudged <- setdiff(names(.GATE_FAMILIES), judged)
+    title <- vapply(
+        seq_along(packages),
+        function(i) {
+            if (is.na(propagate[[i]]))
+                return("No propagation decision.")
+            if (!propagate[[i]]) {
+                f <- failed[failed[["Package"]] == packages[[i]], ]
+                detail <- ifelse(is.na(f[["detail"]]), "", f[["detail"]])
+                return(paste0(
+                    "Blocked: ", paste0(f[["rule"]], ": ", detail,
+                        collapse = "; "), "."
+                ))
+            }
+            a <- archs[[i]]
+            if (!length(a))
+                return("Propagates.")
+            msg <- paste0("Propagates with binaries for ", .family_names(a),
+                ".")
+            missing <- setdiff(judged, a)
+            if (length(missing))
+                msg <- paste0(msg, " ", .family_names(missing),
+                    " did not pass", rline, ".")
+            if (length(unjudged))
+                msg <- paste0(msg, " No ", .family_names(unjudged),
+                    " build runs", rline, ", so no ",
+                    .family_names(unjudged), " binaries propagate.")
+            msg
+        },
+        character(1L)
     )
     data.frame(
         Package = packages,
@@ -138,6 +233,7 @@ filterMaintained <- function(
         message = ifelse(is.na(check), "not built", check),
         color = ifelse(is.na(check), "lightgrey", .CHECK_COLORS[check]),
         labelColor = ifelse(propagate %in% FALSE, "critical", "555"),
+        title = title,
         row.names = NULL
     )
 }
@@ -185,7 +281,8 @@ filterMaintained <- function(
     pkgType
 }
 
-## shields.io badge URLs of the packages in 'data' for a Bioconductor version
+## shields.io badge URLs and tooltips of the packages in 'data' for a
+## Bioconductor version: a data.frame with columns url and title
 .registry_shields <- function(data, version) {
     packages <- data[["Package"]]
     checks <- .registry_checks(version, .registry_badge_pkgTypes(data))
@@ -196,20 +293,30 @@ filterMaintained <- function(
         packages = packages, checks = checks
     )
     info <- .registry_badge_info(
-        results, gates, packages, .registry_archs(checks, packages)
+        results, gates, packages,
+        archs = .registry_archs(checks, packages),
+        gated = .registry_gated(checks)
     )
-    .shields_url(
-        info[["label"]], info[["message"]], info[["color"]],
-        info[["labelColor"]]
+    data.frame(
+        url = .shields_url(
+            info[["label"]], info[["message"]], info[["color"]],
+            info[["labelColor"]]
+        ),
+        title = info[["title"]]
     )
 }
 
-## replace the r-universe badges in 'urldf' with registry-based ones
+## replace the r-universe badges in 'urldf' with registry-based ones, with
+## tooltips in the rtitle and dtitle columns
 .with_registry_shields <- function(urldf, data) {
     if (!.is_registry(data))
         return(urldf)
-    urldf[["rshield"]] <- .registry_shields(data, "release")
-    urldf[["dshield"]] <- .registry_shields(data, "devel")
+    rel <- .registry_shields(data, "release")
+    dev <- .registry_shields(data, "devel")
+    urldf[["rshield"]] <- rel[["url"]]
+    urldf[["rtitle"]] <- rel[["title"]]
+    urldf[["dshield"]] <- dev[["url"]]
+    urldf[["dtitle"]] <- dev[["title"]]
     urldf
 }
 
@@ -234,13 +341,15 @@ badgesDF <- function(data) {
         urldf,
         "rshield",
         "rresult",
-        "release"
+        "release",
+        titleCol = "rtitle"
     )
     devlink <- .build_html_link(
         urldf,
         "dshield",
         "dresult",
-        "devel"
+        "devel",
+        titleCol = "dtitle"
     )
 
     data.frame(
@@ -320,7 +429,21 @@ renderHTMLfrag <- function(file, data = NULL) {
     rmarkdown::render(input = mdfile, output_file = file)
 }
 
-.build_html_link <- function(.data, shieldCol, resultCol, version) {
+.html_escape <- function(x) {
+    x <- gsub("&", "&amp;", x, fixed = TRUE)
+    x <- gsub("<", "&lt;", x, fixed = TRUE)
+    x <- gsub(">", "&gt;", x, fixed = TRUE)
+    gsub('"', "&quot;", x, fixed = TRUE)
+}
+
+## 'titleCol', when in '.data', gives each badge a tooltip
+.build_html_link <- function(
+    .data, shieldCol, resultCol, version, titleCol = NULL
+) {
+    title <- if (!is.null(titleCol) && titleCol %in% names(.data))
+        paste0(' title="', .html_escape(.data[[titleCol]]), '"')
+    else
+        ""
     paste0(
         '<a href=',
         dQuote(.data[[resultCol]], q = FALSE),
@@ -329,7 +452,9 @@ renderHTMLfrag <- function(file, data = NULL) {
         dQuote(.data[[shieldCol]], q = FALSE),
         ' alt="Bioconductor-',
         version,
-        ' Build Status"></a>'
+        ' Build Status"',
+        title,
+        '></a>'
     )
 }
 

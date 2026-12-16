@@ -55,12 +55,42 @@ info <- BiocPkgDash:::.registry_badge_info(results, gates, c("a", "b", "c"))
 ## non-gating jobs are ignored
 expect_identical(info[["message"]], c("NOTE", "WARNING", "not built"))
 expect_identical(info[["label"]], c("propagates", "blocked", "no decision"))
-## the passing families are shown only for packages that propagate
-info <- BiocPkgDash:::.registry_badge_info(
-    results, gates, c("a", "b", "c"), archs = c("win", "linux,win", NA)
+## the passing families are listed only when a family the gate judged
+## failed; families it cannot judge (no build on the gating R) are explained
+## in the tooltip
+gates2 <- data.frame(
+    Package = c("a", "b"), propagate = c(TRUE, TRUE), ok = TRUE
 )
+gated <- list(families = c("linux", "win"), r = "4.7")
+pinfo <- BiocPkgDash:::.registry_badge_info(
+    results, gates2, c("a", "b"), archs = c("win", "linux,win"),
+    gated = gated
+)
+expect_identical(pinfo[["label"]], c("propagates (win only)", "propagates"))
+expect_true(grepl("Linux did not pass on R 4.7", pinfo[["title"]][[1L]]))
+expect_true(
+    grepl("No macOS build runs on R 4.7", pinfo[["title"]][[2L]], fixed = TRUE)
+)
+## without knowing what the gate judged, nothing is called partial
+pinfo <- BiocPkgDash:::.registry_badge_info(
+    results, gates2, c("a", "b"), archs = c("win", "linux,win")
+)
+expect_identical(pinfo[["label"]], c("propagates", "propagates"))
+## blocked badges give the failed rules
+gates3 <- data.frame(
+    Package = "b", propagate = FALSE, rule = "deps", ok = FALSE,
+    detail = "needs X"
+)
+pinfo <- BiocPkgDash:::.registry_badge_info(results, gates3, "b")
+expect_identical(pinfo[["title"]], "Blocked: deps: needs X.")
+
 expect_identical(
-    info[["label"]], c("propagates (win)", "blocked", "no decision")
+    BiocPkgDash:::.gate_family(c(
+        "source", "linux-devel-x86_64", "linux-devel-arm64",
+        "windows-release-x86_64", "macos-release-arm64",
+        "macos-release-x86_64", "bioc-checks", "wasm-release"
+    )),
+    c("linux", "linux", NA, "win", "mac", NA, NA, NA)
 )
 checks <- structure(
     list(
@@ -75,6 +105,17 @@ checks <- structure(
 expect_identical(
     BiocPkgDash:::.registry_archs(checks, c("a", "b", "c", "d")),
     c("linux,win", "", NA, NA)
+)
+checks[["software"]][["a"]][["jobs"]] <- list(
+    list(config = "linux-devel-x86_64", r = "4.7.0", gating = TRUE),
+    list(config = "macos-release-arm64", r = "4.6.2", gating = FALSE)
+)
+checks[["software"]][["b"]][["jobs"]] <- list(
+    list(config = "windows-devel-x86_64", r = "4.7.0", gating = TRUE)
+)
+expect_identical(
+    BiocPkgDash:::.registry_gated(checks),
+    list(families = c("linux", "win"), r = "4.7")
 )
 expect_identical(unname(info[["color"]]), c("green", "orange", "lightgrey"))
 expect_identical(info[["labelColor"]], c("555", "critical", "555"))
